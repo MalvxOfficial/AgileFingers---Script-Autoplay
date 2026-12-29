@@ -27,61 +27,51 @@ O script possui um sistema de segurança que valida a página antes de iniciar. 
 
 ```javascript
 (function agileFingersAbsolute() {
-    // Validação de URL: Garante que o script só rode nas páginas de teste específicas
-    const urlPattern = /^https:\/\/agilefingers\.com\/.*\/teste\/.+/;
+    if (window.__afRunning) { console.log("⏸️ Já está rodando. Para parar: window.__afStop = true"); return; }
+    const onSite = /^https?:\/\/([a-z0-9-]+\.)?agilefingers\.com\//i.test(location.href);
+    if (!onSite) { console.warn("Este script é para o AgileFingers (agilefingers.com)."); return; }
 
-    if (!urlPattern.test(window.location.href)) {
-        console.log("⏳ Aguardando usuário ir para a página específica...");
-        console.warn("Este script só executa em páginas de teste. Por favor, acesse:\n" +
-                     "-> [https://agilefingers.com/pt/teste](https://agilefingers.com/pt/teste)\n\n" +
-                     "Exemplos de tarefas válidas:\n" +
-                     "- [https://agilefingers.com/pt/teste/tarefa-texto-2](https://agilefingers.com/pt/teste/tarefa-texto-2)\n" +
-                     "- [https://agilefingers.com/pt/teste/tarefa-numeros-palavras-aleatorios](https://agilefingers.com/pt/teste/tarefa-numeros-palavras-aleatorios)\n" +
-                     "- [https://agilefingers.com/pt/teste/tarefa-texto-1](https://agilefingers.com/pt/teste/tarefa-texto-1)\n" +
-                     "- [https://agilefingers.com/pt/teste/tarefa-palavras-aleatorias](https://agilefingers.com/pt/teste/tarefa-palavras-aleatorias)");
-        return; 
-    }
+    const target = document.querySelector('input.inserted-text')
+        || document.querySelector('.model-text-rows input')
+        || document.querySelector('input[type="text"]');
+    if (!target) { console.error("❌ Campo de digitação não encontrado nesta página."); return; }
 
-    console.log("🚀 MODO ABSOLUTE: URL Validada. Forçando sincronia total...");
+    window.__afRunning = true;
+    window.__afStop = false;
+    console.log("🚀 MODO ABSOLUTE: ativo em " + location.pathname + " (parar: window.__afStop = true)");
 
-    const target = document.querySelector('input.inserted-text') || document.querySelector('input');
-    
-    if (!target) {
-        console.error("❌ Alvo não encontrado. Clique no campo de digitação e tente novamente.");
-        return;
-    }
+    const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
 
     function getNextChar() {
-        const firstLetterEl = document.querySelector('.first-letter');
-        if (!firstLetterEl) return null;
-        let char = firstLetterEl.innerText;
-        // Tratamento de espaços especiais e vazios
-        return (char === "" || char === "\u00A0") ? " " : char;
+        const el = document.querySelector('.af-typing-cursor-target')   // DOM atual
+            || document.querySelector('.first-letter')                  // fallback antigo
+            || document.querySelector('.current-letter');
+        if (!el) return null;
+        let char = el.innerText;
+        if (char === "" || char === "\u00A0" || char === "\n" || char === "\r") char = " ";
+        if (char.length > 1) char = char.charAt(0);
+        return char;
+    }
+
+    function injectChar(char) {
+        target.focus();
+        if (nativeSetter) {
+            nativeSetter.call(target, (target.value || "") + char);
+            target.dispatchEvent(new InputEvent('input', { data: char, bubbles: true, inputType: 'insertText', composed: true }));
+        } else {
+            const keyOpts = { key: char, keyCode: char.charCodeAt(0), which: char.charCodeAt(0), bubbles: true };
+            target.dispatchEvent(new KeyboardEvent('keydown', keyOpts));
+            document.execCommand('insertText', false, char);
+            target.dispatchEvent(new InputEvent('input', { data: char, bubbles: true }));
+            target.dispatchEvent(new KeyboardEvent('keyup', keyOpts));
+        }
     }
 
     function type() {
+        if (window.__afStop) { window.__afRunning = false; console.log("⏹️ Parado."); return; }
         const char = getNextChar();
-        
-        if (char) {
-            target.focus();
-
-            // Simulação de eventos de teclado
-            const keyOpts = { key: char, keyCode: char.charCodeAt(0), bubbles: true };
-            target.dispatchEvent(new KeyboardEvent('keydown', keyOpts));
-
-            // Injeção de texto
-            document.execCommand('insertText', false, char);
-
-            // Disparo de eventos de entrada para validação do site
-            target.dispatchEvent(new InputEvent('input', { data: char, bubbles: true }));
-            target.dispatchEvent(new KeyboardEvent('keyup', keyOpts));
-
-            // Delay de 10ms (Velocidade de Recorde)
-            setTimeout(type, 10);
-        } else {
-            // Se a próxima letra ainda não carregou no DOM, tenta novamente em 1ms
-            setTimeout(type, 1);
-        }
+        if (char) { injectChar(char); setTimeout(type, 10); }
+        else { setTimeout(type, 30); } // aguarda DOM / troca de tela / fim
     }
 
     type();
